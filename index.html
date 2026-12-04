@@ -374,14 +374,20 @@ dialog input[type=checkbox]{accent-color:var(--acc);margin-right:2px}
 </main>
 
 <dialog id="dlg"><h3 style="margin:0 0 6px">Pengaturan</h3><div id="fm"></div>
-  <div class="row" style="margin-top:16px;justify-content:flex-end"><button class="btn" id="cancel">Batal</button><button class="btn on" id="save">Simpan dan sambungkan</button></div>
+  <div class="row" style="margin-top:16px;justify-content:flex-end"><button class="btn" id="cancel">Batal</button><button class="btn on" id="save">Simpan</button></div>
 </dialog>
 
 <script>
 const $=s=>document.querySelector(s);
 const ls={g:k=>{try{return JSON.parse(localStorage.getItem(k))}catch(e){return null}},s:(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
 const cv=v=>getComputedStyle(document.documentElement).getPropertyValue(v).trim();
-let C=Object.assign({demo:false,url:'wss://broker.emqx.io:8084/mqtt',user:'',pass:'',min:2,max:8,tData:'coldchain-ganti-ini-123/data',tSet:'coldchain-ganti-ini-123/peltier/set',tSp:'coldchain-ganti-ini-123/setpoint',tSt:'coldchain-ganti-ini-123/status',theme:'light',sound:false,win:300},ls.g('cfg')||{});
+let C=Object.assign({demo:false,min:2,max:8,theme:'light',sound:false,win:300},ls.g('cfg')||{});
+/* ===== HARDCODE: broker & topik (tidak bisa diubah dari Pengaturan) ===== */
+const PREFIX='coldchain-reihan-gg-123';
+Object.assign(C,{
+  url:'wss://broker.emqx.io:8084/mqtt',user:'',pass:'',
+  tData:PREFIX+'/data',tSet:PREFIX+'/peltier/set',tSp:PREFIX+'/setpoint',tSt:PREFIX+'/status'
+});
 let H=ls.g('hist')||[],cl=null,sim=null,last=0,alarm=false,n=0,pel=false,man=false,ac=null;
 const LO=-5,HI=20,Y=v=>270-(Math.min(HI,Math.max(LO,v))-LO)/(HI-LO)*260;
 
@@ -484,7 +490,7 @@ function theme(){document.documentElement.dataset.theme=C.theme;chTheme()}
 $('#thm').onclick=()=>{C.theme=C.theme==='dark'?'light':'dark';ls.s('cfg',C);theme()};
 
 /* pengaturan */
-const F=[['url','URL WebSocket broker (wss://host:8084/mqtt)'],['user','Username'],['pass','Password','password'],['min','Batas suhu bawah (°C)','number'],['max','Batas suhu atas (°C)','number'],['tData','Topik data'],['tSet','Topik perintah Peltier'],['tSp','Topik target suhu'],['tSt','Topik status perangkat']];
+const F=[['min','Batas suhu bawah (°C)','number'],['max','Batas suhu atas (°C)','number']];
 $('#set').onclick=()=>{$('#fm').innerHTML=`<label><input type="checkbox" id="f_demo" ${C.demo?'checked':''}> Pakai mode demo (data simulasi, tanpa broker)</label>`+F.map(([k,l,t])=>`<label for="f_${k}">${l}</label><input id="f_${k}" type="${t||'text'}" step="any" value="${String(C[k]).replace(/"/g,'&quot;')}">`).join('');$('#dlg').showModal()};
 $('#cancel').onclick=()=>$('#dlg').close();
 $('#save').onclick=()=>{C.demo=$('#f_demo').checked;F.forEach(([k,,t])=>{const v=$('#f_'+k).value.trim();C[k]=t==='number'?(+v||0):v});ls.s('cfg',C);$('#dlg').close();zone();connect();render()};
