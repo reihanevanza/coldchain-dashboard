@@ -1,0 +1,498 @@
+<!DOCTYPE html>
+<html lang="id" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Monitoring smart cold chain</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+<style>
+/* ============ WINDPO PALETTE ============ */
+:root{
+  --bg:#D4D7D6; --card:#FAFBFA; --card-2:#E8ECEB; --hero:#E5EEEC;
+  --tx:#1A1D1C; --tx-soft:#3E4744; --mut:#6E7A77;
+  --bd:rgba(26,29,28,0.08); --bd-strong:rgba(26,29,28,0.16);
+  --ok:#156E84; --warn:#C2820C; --bad:#E85D3F;
+  --acc:#156E84; --olive:#3D5229; --pink:#F4A2D8;
+  --zone:rgba(21,110,132,0.14);
+  --shadow-inset:0 1px 0 rgba(255,255,255,.7) inset;
+  --shadow-sm:0 1px 2px rgba(26,29,28,.04),0 2px 12px rgba(26,29,28,.03);
+}
+[data-theme=dark]{
+  --bg:#0F1417; --card:#171D20; --card-2:#1F282D; --hero:#1B2831;
+  --tx:#E4EAE8; --tx-soft:#A8BAB6; --mut:#7A8F8B;
+  --bd:rgba(228,234,232,0.08); --bd-strong:rgba(228,234,232,0.16);
+  --ok:#4CC3E6; --warn:#FBBF24; --bad:#FF6B61;
+  --acc:#4CC3E6; --olive:#7CB342; --pink:#F4A2D8;
+  --zone:rgba(76,195,230,0.14);
+  --shadow-inset:0 1px 0 rgba(255,255,255,.02) inset;
+  --shadow-sm:0 1px 2px rgba(0,0,0,.4),0 2px 12px rgba(0,0,0,.2);
+}
+
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--tx);
+  font:14px/1.45 Inter,system-ui,-apple-system,sans-serif;min-height:100vh;
+  -webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale}
+
+body::before{
+  content:'';position:fixed;inset:0;pointer-events:none;z-index:9999;
+  opacity:.045;mix-blend-mode:multiply;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.55'/%3E%3C/svg%3E");
+}
+[data-theme=dark] body::before{mix-blend-mode:screen;opacity:.03}
+
+/* ============ HEADER ============ */
+header{
+  display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;
+  padding:14px 24px;border-bottom:1px solid var(--bd);
+  background:color-mix(in srgb,var(--bg) 82%,transparent);
+  backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);
+  position:sticky;top:0;z-index:50;
+}
+h1{margin:0;font-size:16px;font-weight:800;letter-spacing:-.015em;color:var(--tx);line-height:1.2}
+.sub{
+  margin:3px 0 0;color:var(--mut);
+  font:600 10px/1.4 'JetBrains Mono',monospace;
+  letter-spacing:.14em;text-transform:uppercase;
+}
+.hr{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+
+.chip{
+  display:inline-flex;gap:7px;align-items:center;
+  padding:5px 11px;border:1px solid var(--bd);border-radius:99px;
+  background:var(--card);font:500 11px/1 'JetBrains Mono',monospace;
+  color:var(--tx);transition:all .15s ease;
+}
+.chip b{font-weight:700;color:var(--tx)}
+.dot{
+  width:6px;height:6px;border-radius:50%;background:var(--mut);
+  display:inline-block;flex-shrink:0;
+}
+.ok .dot{background:var(--ok);animation:pulseDot 2.4s infinite}
+.bad .dot{background:var(--bad);animation:pulseDot 2.4s infinite}
+.warn .dot{background:var(--warn);animation:pulseDot 2.4s infinite}
+@keyframes pulseDot{0%,100%{opacity:1}50%{opacity:.4}}
+
+.btn{
+  font:500 12px/1 Inter,sans-serif;color:var(--tx);background:var(--card);
+  border:1px solid var(--bd);border-radius:8px;padding:7px 12px;cursor:pointer;
+  transition:all .15s ease;
+  display:inline-flex;align-items:center;gap:5px;
+}
+.btn:hover{border-color:var(--bd-strong);background:var(--card-2)}
+.btn.on{background:var(--acc);color:#fff;border-color:var(--acc)}
+.btn.on:hover{background:var(--acc);opacity:.9}
+.btn:focus-visible,input:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+
+/* ============ LAYOUT ============ */
+main{display:grid;gap:14px;padding:16px 24px 28px;grid-template-columns:1fr}
+
+/* ============ CARDS ============ */
+.card{
+  background:var(--card);border:1px solid var(--bd);border-radius:14px;padding:16px;
+  box-shadow:var(--shadow-inset),var(--shadow-sm);
+  position:relative;
+  transition:border-color .2s ease;
+}
+.card h3{
+  margin:0 0 12px;font:700 10px/1.3 Inter,sans-serif;
+  letter-spacing:.14em;text-transform:uppercase;color:var(--mut);
+}
+
+/* ============ HERO (Thermometer) ============ */
+.hero{
+  background:
+    radial-gradient(ellipse at 28% 22%,color-mix(in srgb,var(--ok) 8%,transparent),transparent 55%),
+    radial-gradient(ellipse at 78% 82%,color-mix(in srgb,var(--bad) 4%,transparent),transparent 55%),
+    var(--card);
+  border-radius:18px;padding:22px;
+  display:flex;flex-wrap:wrap;gap:24px;align-items:center;justify-content:center;
+  border:1px solid var(--bd);
+  box-shadow:var(--shadow-inset),var(--shadow-sm);
+  position:relative;
+  transition:border-color .3s,box-shadow .3s;
+}
+.hero::before,.hero::after{
+  content:'';position:absolute;width:14px;height:14px;
+  border:1.5px solid var(--bd-strong);pointer-events:none;
+  transition:border-color .3s;
+}
+.hero::before{top:12px;left:12px;border-right:none;border-bottom:none;border-radius:4px 0 0 0}
+.hero::after{bottom:12px;right:12px;border-left:none;border-top:none;border-radius:0 0 4px 0}
+
+.hero.alarm{border-color:var(--bad);animation:pl 1.2s infinite}
+.hero.alarm::before,.hero.alarm::after{border-color:var(--bad)}
+@keyframes pl{
+  0%,100%{box-shadow:0 0 0 3px color-mix(in srgb,var(--bad) 18%,transparent),var(--shadow-inset),var(--shadow-sm)}
+  50%{box-shadow:0 0 0 7px color-mix(in srgb,var(--bad) 8%,transparent),var(--shadow-inset),var(--shadow-sm)}
+}
+
+.hero svg{position:relative;z-index:1;flex-shrink:0}
+.hero > div{position:relative;z-index:1}
+
+#th text{font-size:9.5px;fill:var(--mut);font-family:'JetBrains Mono',monospace}
+#hg{transition:y .6s,height .6s,fill .4s}
+#mk{transition:transform .6s}
+
+.big{
+  font:700 4.5rem/1 'JetBrains Mono',monospace;
+  letter-spacing:-.045em;font-variant-numeric:tabular-nums;
+  color:var(--tx);margin:4px 0 2px;
+}
+.big small{
+  font:600 1.3rem/1 Inter,sans-serif;color:var(--mut);
+  margin-left:5px;letter-spacing:-.02em;
+}
+
+.hero > div > .mut:first-child{
+  font:700 9.5px/1 'JetBrains Mono',monospace;
+  letter-spacing:.18em;text-transform:uppercase;color:var(--mut);
+  display:block;margin-bottom:6px;
+}
+
+.stt{
+  font-weight:600;margin-top:8px;max-width:230px;
+  color:var(--tx-soft);font-size:12px;line-height:1.45;
+}
+.hero.alarm .stt{color:var(--bad)}
+
+.mut{
+  color:var(--mut);font-size:11px;
+  font-family:'JetBrains Mono',monospace;
+  letter-spacing:.01em;
+}
+#ago{margin-top:6px;font-size:10.5px}
+
+/* ============ CHART ============ */
+.chartc{display:flex;flex-direction:column}
+.top{
+  display:flex;justify-content:space-between;align-items:center;
+  gap:8px;flex-wrap:wrap;margin-bottom:10px;
+}
+.top h3{margin:0}
+.cw{height:280px;position:relative}
+#win{display:flex;gap:4px;flex-wrap:wrap}
+#win .btn{padding:4px 9px;font-size:10px;border-radius:6px;font-family:'JetBrains Mono',monospace;font-weight:600;}
+
+/* ============ HUMIDITY ============ */
+.v{
+  font:700 2.2rem/1.1 'JetBrains Mono',monospace;
+  font-variant-numeric:tabular-nums;letter-spacing:-.03em;
+  color:var(--tx);
+}
+.bar{
+  height:8px;border-radius:5px;background:var(--card-2);
+  overflow:hidden;margin-top:12px;
+  border:1px solid var(--bd);
+}
+.bar i{
+  display:block;height:100%;width:0;background:var(--ok);
+  transition:width .6s,background .4s;border-radius:5px;
+}
+
+/* ============ PELTIER ============ */
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+#ice{
+  font-size:2.4rem;display:inline-block;line-height:1;
+  opacity:.45;filter:grayscale(.7);
+  transition:opacity .3s,filter .3s;
+}
+#ice.spin{
+  opacity:1;filter:grayscale(0) drop-shadow(0 0 6px color-mix(in srgb,var(--ok) 40%,transparent));
+  animation:sp 2.4s linear infinite;
+}
+@keyframes sp{to{transform:rotate(360deg)}}
+
+.tg{
+  width:100%;margin-top:12px;padding:11px;
+  font-weight:600;font-size:12px;border-radius:9px;
+  transition:all .2s ease;
+}
+.tg.on{background:var(--acc);color:#fff;border-color:var(--acc)}
+.tg.on:hover{background:var(--acc);opacity:.9}
+
+.sp-label,.card label.mut{
+  display:block;margin-top:14px;margin-bottom:6px;
+  font:600 10px/1 'JetBrains Mono',monospace;
+  letter-spacing:.1em;text-transform:uppercase;color:var(--mut);
+}
+input[type=range]{width:100%;accent-color:var(--acc);height:4px;margin-top:2px;}
+
+/* ============ STATS ============ */
+.st{
+  display:grid;grid-template-columns:repeat(3,1fr);gap:8px;text-align:center;
+  padding:14px 0;margin:4px 0 12px;
+  border-top:1px solid var(--bd);
+  border-bottom:1px solid var(--bd);
+}
+.st > div{display:flex;flex-direction:column;gap:3px;align-items:center}
+.st b{
+  display:block;font:700 1.5rem/1 'JetBrains Mono',monospace;
+  font-variant-numeric:tabular-nums;letter-spacing:-.03em;
+  color:var(--tx);
+}
+.st .mut{
+  font:700 9px/1 'JetBrains Mono',monospace;
+  letter-spacing:.14em;text-transform:uppercase;
+}
+
+/* ============ LOG ============ */
+#lg{list-style:none;margin:0;padding:0;max-height:200px;overflow:auto}
+#lg li{
+  padding:9px 0;border-bottom:1px solid var(--bd);
+  display:flex;gap:14px;font-size:12px;align-items:baseline;
+  font-family:Inter,sans-serif;
+}
+#lg li:last-child{border-bottom:none}
+#lg time{
+  color:var(--mut);min-width:78px;
+  font:500 10.5px/1 'JetBrains Mono',monospace;
+  font-variant-numeric:tabular-nums;
+}
+#lg .b{color:var(--bad);font-weight:600}
+
+/* ============ DIALOG ============ */
+dialog{
+  background:var(--card);color:var(--tx);
+  border:1px solid var(--bd);border-radius:14px;
+  width:min(440px,92vw);padding:22px;
+  box-shadow:0 24px 64px rgba(0,0,0,.25),var(--shadow-inset);
+}
+dialog::backdrop{background:rgba(15,20,23,.5);backdrop-filter:blur(4px)}
+dialog h3{margin:0 0 4px;font:800 17px/1.2 Inter,sans-serif;letter-spacing:-.02em;}
+dialog label{
+  display:block;margin:12px 0 4px;
+  font:600 10px/1.3 Inter,sans-serif;
+  letter-spacing:.1em;text-transform:uppercase;
+  color:var(--mut);
+}
+dialog label:first-child{
+  display:flex;align-items:center;gap:8px;
+  text-transform:none;letter-spacing:0;
+  font:500 12.5px/1.4 Inter,sans-serif;
+  color:var(--tx);margin:0 0 14px;
+}
+dialog input[type=text],dialog input[type=password],dialog input[type=number]{
+  width:100%;padding:9px 11px;
+  border:1px solid var(--bd);border-radius:8px;
+  background:var(--card-2);color:var(--tx);
+  font:500 13px/1.4 'JetBrains Mono',monospace;
+  transition:all .15s;
+}
+dialog input[type=text]:focus,dialog input[type=password]:focus,dialog input[type=number]:focus{
+  outline:none;border-color:var(--acc);
+  box-shadow:0 0 0 3px color-mix(in srgb,var(--acc) 15%,transparent);
+}
+dialog input[type=checkbox]{accent-color:var(--acc);margin-right:2px}
+
+/* ============ RESPONSIVE ============ */
+@media(min-width:640px){
+  main{grid-template-columns:1fr 1fr}
+  .hero,.chartc,.logc{grid-column:1/-1}
+}
+@media(min-width:1000px){
+  main{grid-template-columns:310px 1fr 1fr 1fr}
+  .hero{grid-column:1;grid-row:span 2;flex-direction:column;justify-content:center;padding:26px 20px;}
+  .chartc{grid-column:2/-1}
+  .logc{grid-column:1/-1}
+  .stt{text-align:center;max-width:none}
+  .hero > div{text-align:center}
+  .hero > div > .mut:first-child{text-align:center}
+}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+
+::-webkit-scrollbar{width:6px;height:6px}
+::-webkit-scrollbar-thumb{background:var(--bd-strong);border-radius:3px}
+::-webkit-scrollbar-track{background:transparent}
+</style>
+</head>
+<body>
+
+<header>
+  <div>
+    <h1>Monitoring smart cold chain</h1>
+    <p class="sub">ESP32 dengan pendingin Peltier</p>
+  </div>
+  <div class="hr">
+    <span class="chip" id="cc"><i class="dot"></i><span id="ct">Belum terhubung</span></span>
+    <span class="chip">Perangkat: <b id="dev">-</b></span>
+    <span class="chip">Ruangan: <b id="pir">-</b></span>
+    <button class="btn" id="snd" title="Bunyi saat alarm">🔔 Bunyi</button>
+    <button class="btn" id="thm">Tema</button>
+    <button class="btn" id="set">Pengaturan</button>
+  </div>
+</header>
+
+<main>
+  <section class="hero" id="tc">
+    <svg id="th" viewBox="0 0 130 280" width="130" height="280" role="img" aria-label="Termometer dengan zona aman">
+      <rect x="55" y="10" width="20" height="260" rx="10" fill="var(--card-2)" stroke="var(--bd)"/>
+      <rect id="zone" x="55" width="20" fill="var(--zone)"/>
+      <rect id="hg" x="59" width="12" rx="6" y="270" height="0" fill="var(--ok)"/>
+      <g id="ticks"></g>
+      <g id="mk" style="transform:translateY(270px)"><path d="M82 0l12-7v14z" fill="var(--tx)"/></g>
+    </svg>
+    <div>
+      <div class="mut">Suhu dalam kotak</div>
+      <div class="big"><span id="sv">--</span><small>°C</small></div>
+      <div class="stt" id="stt">Menunggu data</div>
+      <div class="mut" id="ago"></div>
+    </div>
+  </section>
+
+  <section class="card chartc">
+    <div class="top"><h3>Riwayat suhu dan kelembapan</h3><div class="row" id="win"></div></div>
+    <div class="cw"><canvas id="ch"></canvas></div>
+  </section>
+
+  <section class="card">
+    <h3>Kelembapan</h3>
+    <div class="v" id="hv">--</div>
+    <div class="bar"><i id="hb"></i></div>
+  </section>
+
+  <section class="card">
+    <h3>Pendingin Peltier</h3>
+    <div class="row"><span id="ice">❄</span><div><div class="v" id="pst" style="font-size:1.5rem">--</div></div></div>
+    <button class="btn tg" id="tgl">Nyalakan Peltier</button>
+    <label class="mut" for="sp" style="display:block;margin-top:12px">Target suhu: <b id="spv">5.0</b> °C</label>
+    <input type="range" id="sp" min="0" max="15" step="0.5" value="5">
+  </section>
+
+  <section class="card">
+    <h3>Ringkasan pada rentang waktu terpilih</h3>
+    <div class="st"><div><b id="mn">--</b><span class="mut">terendah</span></div><div><b id="av">--</b><span class="mut">rata-rata</span></div><div><b id="mx">--</b><span class="mut">tertinggi</span></div></div>
+    <div class="row" style="margin-top:12px"><span class="mut"><b id="msgs">0</b> data diterima</span><button class="btn" id="csv">Unduh CSV</button><button class="btn" id="clr">Hapus riwayat</button></div>
+  </section>
+
+  <section class="card logc">
+    <h3>Catatan kejadian</h3>
+    <ul id="lg"><li><time>--</time><span>Belum ada kejadian.</span></li></ul>
+  </section>
+</main>
+
+<dialog id="dlg"><h3 style="margin:0 0 6px">Pengaturan</h3><div id="fm"></div>
+  <div class="row" style="margin-top:16px;justify-content:flex-end"><button class="btn" id="cancel">Batal</button><button class="btn on" id="save">Simpan dan sambungkan</button></div>
+</dialog>
+
+<script>
+const $=s=>document.querySelector(s);
+const ls={g:k=>{try{return JSON.parse(localStorage.getItem(k))}catch(e){return null}},s:(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
+const cv=v=>getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+let C=Object.assign({demo:false,url:'wss://broker.emqx.io:8084/mqtt',user:'',pass:'',min:2,max:8,tData:'coldchain-ganti-ini-123/data',tSet:'coldchain-ganti-ini-123/peltier/set',tSp:'coldchain-ganti-ini-123/setpoint',tSt:'coldchain-ganti-ini-123/status',theme:'light',sound:false,win:300},ls.g('cfg')||{});
+let H=ls.g('hist')||[],cl=null,sim=null,last=0,alarm=false,n=0,pel=false,man=false,ac=null;
+const LO=-5,HI=20,Y=v=>270-(Math.min(HI,Math.max(LO,v))-LO)/(HI-LO)*260;
+
+/* termometer */
+for(let v=LO;v<=HI;v+=5)$('#ticks').insertAdjacentHTML('beforeend',`<text x="30" y="${Y(v)+3}" text-anchor="end">${v}°</text><line x1="48" x2="55" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--mut)"/>`);
+function zone(){const a=Y(C.max),b=Y(C.min);$('#zone').setAttribute('y',a);$('#zone').setAttribute('height',b-a)}
+
+/* grafik */
+const ch=new Chart($('#ch'),{type:'line',data:{labels:[],datasets:[
+ {label:'Suhu (°C)',data:[],borderColor:'#2A7B8E',backgroundColor:'rgba(42,123,142,0.14)',fill:true,tension:.35,pointRadius:0,pointHoverRadius:4,borderWidth:2,yAxisID:'y'},
+ {label:'Kelembapan (%)',data:[],borderColor:'#7A9F6E',tension:.35,pointRadius:0,pointHoverRadius:4,borderWidth:1.8,borderDash:[4,3],yAxisID:'y1'},
+ {label:'Batas bawah',data:[],borderColor:'#E85D3F',borderDash:[5,5],pointRadius:0,borderWidth:1,yAxisID:'y'},
+ {label:'Batas atas',data:[],borderColor:'#E85D3F',borderDash:[5,5],pointRadius:0,borderWidth:1,yAxisID:'y'}]},
+ options:{animation:false,maintainAspectRatio:false,interaction:{mode:'index',intersect:false},
+ plugins:{
+   legend:{position:'bottom',labels:{boxWidth:8,boxHeight:8,usePointStyle:true,pointStyle:'rect',padding:14,font:{family:'Inter',size:11,weight:'500'}}},
+   tooltip:{backgroundColor:'#1A1D1C',padding:10,cornerRadius:8,titleFont:{size:11,family:'JetBrains Mono'},bodyFont:{size:11,family:'JetBrains Mono'},displayColors:true,boxPadding:4}
+ },
+ scales:{
+   x:{ticks:{maxTicksLimit:7,font:{family:'JetBrains Mono',size:10}},grid:{}},
+   y:{title:{display:true,text:'°C',font:{family:'Inter',size:10,weight:'600'}},grid:{},ticks:{font:{family:'JetBrains Mono',size:10}}},
+   y1:{position:'right',title:{display:true,text:'%',font:{family:'Inter',size:10,weight:'600'}},grid:{drawOnChartArea:false},ticks:{font:{family:'JetBrains Mono',size:10}}}
+ }}});
+function chTheme(){
+  const m=cv('--mut'),g=cv('--bd');
+  ch.options.color=m;
+  for(const k in ch.options.scales){
+    const s=ch.options.scales[k];
+    s.ticks=Object.assign(s.ticks||{},{color:m});
+    s.grid.color=k==='y1'?'transparent':g;
+    if(s.title)s.title.color=m;
+  }
+  if(ch.options.plugins.legend.labels)ch.options.plugins.legend.labels.color=m;
+  ch.update();
+}
+
+[[60,'1 menit'],[300,'5 menit'],[900,'15 menit'],[0,'Semua']].forEach(([w,t])=>{const b=document.createElement('button');b.className='btn';b.textContent=t;b.dataset.w=w;b.onclick=()=>{C.win=w;ls.s('cfg',C);render()};$('#win').appendChild(b)});
+
+function render(){
+ document.querySelectorAll('#win button').forEach(b=>b.classList.toggle('on',+b.dataset.w===C.win));
+ const D=C.win?H.filter(p=>p.t>=Date.now()-C.win*1000):H;
+ ch.data.labels=D.map(p=>new Date(p.t).toLocaleTimeString('id-ID'));
+ ch.data.datasets[0].data=D.map(p=>p.s);ch.data.datasets[1].data=D.map(p=>p.h);
+ ch.data.datasets[2].data=D.map(()=>C.min);ch.data.datasets[3].data=D.map(()=>C.max);ch.update();
+ if(D.length){const v=D.map(p=>p.s);$('#mn').textContent=Math.min(...v).toFixed(1);$('#mx').textContent=Math.max(...v).toFixed(1);$('#av').textContent=(v.reduce((a,b)=>a+b,0)/v.length).toFixed(1)}
+ else['#mn','#mx','#av'].forEach(i=>$(i).textContent='--');
+}
+
+/* kejadian dan bunyi */
+function log(m,bad){const li=document.createElement('li');li.innerHTML=`<time>${new Date().toLocaleTimeString('id-ID')}</time><span class="${bad?'b':''}"></span>`;li.lastChild.textContent=m;const u=$('#lg');if(u.children.length===1&&u.textContent.includes('Belum'))u.innerHTML='';u.prepend(li);while(u.children.length>40)u.lastChild.remove()}
+function beep(){try{ac=ac||new AudioContext();const o=ac.createOscillator();o.connect(ac.destination);o.frequency.value=880;o.start();o.stop(ac.currentTime+.4)}catch(e){}}
+
+/* data masuk */
+function onData(d){
+ const s=+d.suhu,h=+d.kelembapan;if(isNaN(s))return;
+ if(d.pir!==undefined)$('#pir').textContent=d.pir?'ada manusia':'kosong';
+ pel=String(d.peltier).toUpperCase()==='ON';last=Date.now();n++;
+ H.push({t:last,s,h,p:pel});if(H.length>600)H.shift();ls.s('hist',H);
+ const bad=s<C.min||s>C.max,warn=!bad&&(s<C.min+1||s>C.max-1),col=bad?'var(--bad)':warn?'var(--warn)':'var(--ok)';
+ const y=Y(s);$('#hg').setAttribute('y',y);$('#hg').setAttribute('height',270-y);$('#hg').setAttribute('fill',col);$('#mk').style.transform=`translateY(${y}px)`;
+ $('#sv').textContent=s.toFixed(1);$('#sv').style.color=col;
+ $('#stt').textContent=bad?(s<C.min?`Terlalu dingin, di bawah ${C.min} °C`:`Terlalu hangat, di atas ${C.max} °C`):warn?'Mendekati batas aman':`Dalam rentang aman ${C.min} sampai ${C.max} °C`;
+ $('#hv').textContent=h.toFixed(0)+'%';$('#hb').style.width=Math.min(100,h)+'%';
+ $('#pst').textContent=pel?'Menyala':'Mati';$('#ice').classList.toggle('spin',pel);
+ $('#tgl').classList.toggle('on',pel);$('#tgl').textContent=pel?'Matikan Peltier':'Nyalakan Peltier';
+ $('#tc').classList.toggle('alarm',bad);
+ if(bad!==alarm){alarm=bad;log(bad?`Suhu ${s.toFixed(1)} °C di luar rentang ${C.min} sampai ${C.max} °C`:`Suhu kembali normal (${s.toFixed(1)} °C)`,bad);if(bad&&C.sound)beep()}
+ $('#msgs').textContent=n;render();
+}
+
+/* koneksi */
+function setConn(k,t){$('#cc').className='chip '+k;$('#ct').textContent=t}
+const st={s:6,h:62,sp:5};
+function startSim(){sim=setInterval(()=>{
+ if(!man)pel=st.s>st.sp+1?true:st.s<st.sp-1?false:pel;
+ st.s+=(pel?-.3:.22)+(Math.random()-.5)*.25;if(Math.random()<.015)st.s+=2.2;st.s=Math.max(-4,Math.min(19,st.s));
+ st.h=Math.max(35,Math.min(88,st.h+(Math.random()-.5)*2));
+ onData({suhu:st.s,kelembapan:st.h,peltier:pel?'ON':'OFF'})},1500)}
+function connect(){
+ if(cl){cl.end(true);cl=null}clearInterval(sim);
+ if(C.demo){setConn('warn','Mode demo (data simulasi)');$('#dev').textContent='simulasi';startSim();return}
+ if(!C.url){setConn('bad','Isi pengaturan broker dulu');return}
+ setConn('warn','Menghubungkan…');
+ cl=mqtt.connect(C.url,{username:C.user||undefined,password:C.pass||undefined,clientId:'dash_'+Math.random().toString(16).slice(2,8),reconnectPeriod:3000});
+ cl.on('connect',()=>{setConn('ok','Terhubung ke broker');cl.subscribe([C.tData,C.tSt])});
+ cl.on('reconnect',()=>setConn('warn','Menyambung ulang…'));
+ cl.on('close',()=>setConn('bad','Terputus dari broker'));
+ cl.on('error',e=>log('Kesalahan MQTT: '+e.message,true));
+ cl.on('message',(t,m)=>{const x=m.toString();if(t===C.tSt){$('#dev').textContent=x;log('Perangkat '+x,x==='offline');return}try{onData(JSON.parse(x))}catch(e){log('Format data tidak dikenali: '+x,true)}});
+}
+
+/* kontrol */
+$('#tgl').onclick=()=>{const v=!pel;if(C.demo){pel=v;man=true;onData({suhu:st.s,kelembapan:st.h,peltier:v?'ON':'OFF'})}else if(cl&&cl.connected){cl.publish(C.tSet,v?'ON':'OFF')}else return log('Perintah gagal: belum terhubung',true);log('Perintah Peltier '+(v?'ON':'OFF')+' dikirim')};
+$('#sp').oninput=e=>$('#spv').textContent=(+e.target.value).toFixed(1);
+$('#sp').onchange=e=>{const v=+e.target.value;st.sp=v;man=false;if(!C.demo&&cl&&cl.connected)cl.publish(C.tSp,String(v));log(`Target suhu diubah ke ${v.toFixed(1)} °C`)};
+$('#snd').onclick=()=>{C.sound=!C.sound;$('#snd').classList.toggle('on',C.sound);ls.s('cfg',C);if(C.sound)beep()};
+$('#clr').onclick=()=>{H=[];ls.s('hist',H);n=0;$('#msgs').textContent=0;render()};
+$('#csv').onclick=()=>{const r=['waktu,suhu_c,kelembapan_persen,peltier',...H.map(p=>[new Date(p.t).toISOString(),p.s.toFixed(2),p.h.toFixed(1),p.p?'ON':'OFF'].join(','))];const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([r.join('\n')],{type:'text/csv'}));a.download='riwayat-coldchain.csv';a.click()};
+function theme(){document.documentElement.dataset.theme=C.theme;chTheme()}
+$('#thm').onclick=()=>{C.theme=C.theme==='dark'?'light':'dark';ls.s('cfg',C);theme()};
+
+/* pengaturan */
+const F=[['url','URL WebSocket broker (wss://host:8084/mqtt)'],['user','Username'],['pass','Password','password'],['min','Batas suhu bawah (°C)','number'],['max','Batas suhu atas (°C)','number'],['tData','Topik data'],['tSet','Topik perintah Peltier'],['tSp','Topik target suhu'],['tSt','Topik status perangkat']];
+$('#set').onclick=()=>{$('#fm').innerHTML=`<label><input type="checkbox" id="f_demo" ${C.demo?'checked':''}> Pakai mode demo (data simulasi, tanpa broker)</label>`+F.map(([k,l,t])=>`<label for="f_${k}">${l}</label><input id="f_${k}" type="${t||'text'}" step="any" value="${String(C[k]).replace(/"/g,'&quot;')}">`).join('');$('#dlg').showModal()};
+$('#cancel').onclick=()=>$('#dlg').close();
+$('#save').onclick=()=>{C.demo=$('#f_demo').checked;F.forEach(([k,,t])=>{const v=$('#f_'+k).value.trim();C[k]=t==='number'?(+v||0):v});ls.s('cfg',C);$('#dlg').close();zone();connect();render()};
+
+/* penanda waktu data terakhir */
+setInterval(()=>{if(!last)return;const a=Math.round((Date.now()-last)/1000);$('#ago').textContent=a>20?`Data terakhir ${a} detik lalu, periksa perangkat`:`Diperbarui ${a} detik lalu`;$('#ago').style.color=a>20?'var(--warn)':''},1000);
+
+$('#snd').classList.toggle('on',C.sound);$('#sp').value=st.sp;theme();zone();render();connect();
+</script>
+</body>
+</html>
